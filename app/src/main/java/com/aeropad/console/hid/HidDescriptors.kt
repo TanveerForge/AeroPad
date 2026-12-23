@@ -171,7 +171,7 @@ object HidDescriptors {
 
     /**
      * Gamepad, Report ID 5 (extended 6-axis layout with analog triggers).
-     * Input: 16 button bits, hat switch (0..7 clockwise, 8 = neutral),
+     * Input: 16 button bits, hat switch (0..7 clockwise, 8 = Null State neutral),
      * 6 axes (X/Y left stick, Z/Rz right stick, Rx/Ry L2/R2 triggers) 0..255.
      */
     private val GAMEPAD = byteArrayOf(
@@ -190,10 +190,15 @@ object HidDescriptors {
         0x05, 0x01,                                  //   Usage Page (Generic Desktop)
         0x09, 0x39,                                  //   Usage (Hat Switch)
         0x15, 0x00,                                  //   Logical Min 0
-        0x25, 0x08,                                  //   Logical Max 8
+        0x25, 0x07,                                  //   Logical Max 7 (8 directions)
+        0x35, 0x00,                                  //   Physical Min 0
+        0x46, 0x3B, 0x01,                            //   Physical Max 315
+        0x65, 0x14,                                  //   Unit (Eng Rot: Angular Pos = deg)
         0x95.toByte(), 0x01,                         //   Report Count 1
         0x75, 0x08,                                  //   Report Size 8
-        0x81.toByte(), 0x02,                         //   Input (Data, Var, Abs)
+        0x81.toByte(), 0x42,                         //   Input (Data, Var, Abs, Null State)
+        0x65, 0x00,                                  //   Unit (None)
+        0x46, 0xFF.toByte(), 0x00,                   //   Physical Max 255
         0x05, 0x01,                                  //   Usage Page (Generic Desktop)
         0x09, 0x30,                                  //   Usage (X)  - left stick X
         0x09, 0x31,                                  //   Usage (Y)  - left stick Y
@@ -228,10 +233,15 @@ object HidDescriptors {
         0x05, 0x01,                                  //   Usage Page (Generic Desktop)
         0x09, 0x39,                                  //   Usage (Hat Switch)
         0x15, 0x00,                                  //   Logical Min 0
-        0x25, 0x08,                                  //   Logical Max 8
+        0x25, 0x07,                                  //   Logical Max 7 (8 directions)
+        0x35, 0x00,                                  //   Physical Min 0
+        0x46, 0x3B, 0x01,                            //   Physical Max 315
+        0x65, 0x14,                                  //   Unit (Eng Rot: Angular Pos = deg)
         0x95.toByte(), 0x01,                         //   Report Count 1
         0x75, 0x08,                                  //   Report Size 8
-        0x81.toByte(), 0x02,                         //   Input (Data, Var, Abs)
+        0x81.toByte(), 0x42,                         //   Input (Data, Var, Abs, Null State)
+        0x65, 0x00,                                  //   Unit (None)
+        0x46, 0xFF.toByte(), 0x00,                   //   Physical Max 255
         0x05, 0x01,                                  //   Usage Page (Generic Desktop)
         0x09, 0x30,                                  //   Usage (X)  - left stick X
         0x09, 0x31,                                  //   Usage (Y)  - left stick Y

@@ -4,6 +4,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,17 +63,25 @@ import kotlin.math.sin
  *  - [ComboControl]: dual-zone stacked L1/L2 or R1/R2 shoulder module
  */
 
+@Composable
 private fun Modifier.pressTracking(
     key: String,
     onChange: (Boolean) -> Unit
-): Modifier = pointerInput(key) {
-    awaitPointerEventScope {
-        var pressed = false
-        while (true) {
-            val event = awaitPointerEvent()
-            val anyDown = event.changes.any { it.pressed }
-            if (anyDown && !pressed) { pressed = true; onChange(true) }
-            if (!anyDown && pressed) { pressed = false; onChange(false) }
+): Modifier {
+    val latestOnChange by rememberUpdatedState(onChange)
+    return pointerInput(key) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            down.consume()
+            latestOnChange(true)
+            try {
+                do {
+                    val event = awaitPointerEvent()
+                    event.changes.forEach { if (it.id == down.id && it.pressed) it.consume() }
+                } while (event.changes.any { it.id == down.id && it.pressed })
+            } finally {
+                latestOnChange(false)
+            }
         }
     }
 }

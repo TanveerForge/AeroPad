@@ -17,12 +17,53 @@ import kotlin.math.atan2
  */
 object GamepadRuntimeCore {
 
-    /** Press/release one of the 16 HID buttons. Invalid index = no-op. */
+    /** Press/release one of the 16 HID buttons. Invalid index = no-op.
+     *  Also mirrors L2 (6) / R2 (7) onto analog trigger axes so games reading
+     *  either digital buttons or analog triggers respond identically. */
     fun withButton(snapshot: GamepadSnapshot, index: Int, pressed: Boolean): GamepadSnapshot {
         if (index !in 0..15) return snapshot
         val mask = 1 shl index
         val buttons = if (pressed) snapshot.buttons or mask else snapshot.buttons and mask.inv()
-        return snapshot.copy(buttons = buttons)
+        return when (index) {
+            6 -> snapshot.copy(buttons = buttons, leftTrigger = if (pressed) 1f else 0f)
+            7 -> snapshot.copy(buttons = buttons, rightTrigger = if (pressed) 1f else 0f)
+            else -> snapshot.copy(buttons = buttons)
+        }
+    }
+
+    /**
+     * Resolves multiple simultaneously held arrow-button hats (0..7) into a single
+     * 8-way hat value (0..7, or 8 = neutral), with SOCD opposite-axis cancellation.
+     * Ensures rolling a thumb from Left (6) to Right (2) keeps Right active when
+     * Left lifts, and holding Up (0) + Right (2) produces Up-Right (1).
+     */
+    fun combineHats(hats: Collection<Int>): Int {
+        if (hats.isEmpty()) return 8
+        var vx = 0
+        var vy = 0
+        for (h in hats) {
+            when (h) {
+                0 -> vy -= 1
+                1 -> { vx += 1; vy -= 1 }
+                2 -> vx += 1
+                3 -> { vx += 1; vy += 1 }
+                4 -> vy += 1
+                5 -> { vx -= 1; vy += 1 }
+                6 -> vx -= 1
+                7 -> { vx -= 1; vy -= 1 }
+            }
+        }
+        return when {
+            vx == 0 && vy < 0 -> 0
+            vx > 0 && vy < 0 -> 1
+            vx > 0 && vy == 0 -> 2
+            vx > 0 && vy > 0 -> 3
+            vx == 0 && vy > 0 -> 4
+            vx < 0 && vy > 0 -> 5
+            vx < 0 && vy == 0 -> 6
+            vx < 0 && vy < 0 -> 7
+            else -> 8
+        }
     }
 
     /** Move a stick with its dead zone applied; NaN-safe, clamped. */

@@ -307,6 +307,29 @@ internal fun GamepadConsoleHub(
                 item {
                     Spacer(Modifier.height(10.dp))
                     NotConnectedBanner(!isConnected)
+                    if (appSettings.effectiveDescriptorMode() == com.aeropad.console.model.HidDescriptorMode.DESKTOP) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Mac / Desktop HID active — switch to Standard HID for native controller input.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    viewModel.setHidDescriptorMode(
+                                        com.aeropad.console.model.HidDescriptorMode.GAMEPAD
+                                    )
+                                }
+                            ) {
+                                Text("Enable Gamepad HID")
+                            }
+                        }
+                    }
                 }
 
                 // Graphite Console Hero Card (matches LayoutStudio & GamepadScreen hardware finish)

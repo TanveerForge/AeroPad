@@ -71,7 +71,7 @@ class SettingsViewModel constructor(
         val nextMode = if (value) {
             HidDescriptorMode.EXTENDED
         } else if (current.hidDescriptorMode == HidDescriptorMode.EXTENDED) {
-            HidDescriptorMode.DESKTOP
+            HidDescriptorMode.GAMEPAD
         } else {
             current.hidDescriptorMode
         }

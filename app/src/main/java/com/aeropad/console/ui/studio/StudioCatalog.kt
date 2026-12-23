@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.LaptopMac
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.PresentToAll
 import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material.icons.outlined.SportsEsports
@@ -36,6 +37,7 @@ val studioControls = listOf(
     StudioControl(Routes.GAMEPAD,"Gamepad","Sticks, buttons & triggers","Gaming",Icons.Outlined.SportsEsports,PeachTile,R.drawable.art_gamepad),
     StudioControl(Routes.MULTIMEDIA,"Media remote","Playback & volume","Media",Icons.AutoMirrored.Outlined.QueueMusic,SkyTile,R.drawable.art_media),
     StudioControl(Routes.PC_COMBO,"PC control","Trackpad and keys, together","Desktop",Icons.Outlined.LaptopMac,LavenderTile),
+    StudioControl(Routes.WINDOWS_POWER,"Windows Power","Shutdown, restart, hibernate & sleep","Desktop",Icons.Outlined.PowerSettingsNew,PeachTile),
     StudioControl(Routes.FULL_KEYBOARD,"Full keyboard","A complete, remappable board","Desktop",Icons.Outlined.Keyboard,MintTile),
     StudioControl(Routes.NUMPAD,"Numpad","Keypad & local calculator","Desktop",Icons.Outlined.Dialpad,MintTile),
     StudioControl(Routes.PRESENTER,"Presenter","Slides and presentation tools","Media",Icons.Outlined.PresentToAll,PeachTile),
@@ -62,7 +64,8 @@ private val searchAliases = mapOf(
     Routes.TEXT to "clipboard snippets quick text phrases",
     Routes.MACROS to "sequence record repeat automation",
     Routes.TOUCH to "multitouch finger pinch digitizer absolute",
-    Routes.PC_COMBO to "computer keyboard mouse laptop combined"
+    Routes.PC_COMBO to "computer keyboard mouse laptop combined",
+    Routes.WINDOWS_POWER to "windows power menu shutdown restart reboot hibernate sleep lock sign out turn off pc timer uefi bios"
 )
 
 /** All words must match; exact names rank ahead of incidental description matches. */

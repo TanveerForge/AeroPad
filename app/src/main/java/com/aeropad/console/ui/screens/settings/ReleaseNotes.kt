@@ -22,6 +22,11 @@ data class ReleaseNote(
 )
 
 val releaseNotes: List<ReleaseNote> = listOf(
+    ReleaseNote("1.0.2", "Windows Power Menu & Gamepad overhaul", listOf(
+        "Added companion-free Windows Power Menu: Shut down, Restart, Hibernate, Sleep, Lock, Sign out, BIOS/UEFI Advanced Startup, countdown timers, and Cancel Timer over Bluetooth HID.",
+        "Restored Standard (PC + Gamepad) HID profile by default so Gamepad and Gamepad Builder enumerate immediately on Windows, Android, Linux, and SteamOS, while keeping 1-tap Mac / Desktop mode.",
+        "Fixed USB HID Hat Switch descriptor (Logical Max 7 + Null State 0x42), L2/R2 trigger engagement, zero-slop multi-touch analog sticks, multi-button 6KRO Keyboard/Hybrid PC gaming modes, and Gamepad Builder Play button."
+    )),
     ReleaseNote("1.0.1", "macOS trackpad fix & full-screen Numpad", listOf(
         "Default Desktop (Mac / PC) Bluetooth HID profile omits Gamepad and Touch Digitizer collections so macOS Apple Silicon trackpads dispatch pointer input natively.",
         "Added Bluetooth HID Boot Protocol support (3-byte boot mouse reports) and 11.25 ms outbound QoS hints.",

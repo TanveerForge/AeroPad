@@ -9,6 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -323,6 +326,8 @@ private fun PressableControl(
     )
     val pressScale = control.pressedStyle.scale ?: tokens.pressScale
     val (_, tiltY) = LocalDeviceTilt.current
+    val latestControl = rememberUpdatedState(control)
+    val latestEvents = rememberUpdatedState(events)
 
     val breatheAlpha = if (control.breathingGlow && !reduceMotion) {
         val breathe = rememberInfiniteTransition(label = "breathe")
@@ -380,22 +385,26 @@ private fun PressableControl(
             .pointerInput(control.id, control.touchSlopDp) {
                 val slopPx = if (control.touchSlopDp > 0)
                     control.touchSlopDp.dp.toPx() else Float.MAX_VALUE
-                awaitPointerEventScope {
-                    while (true) {
-                        val down = awaitPointerEvent()
-                        val pointerCount = down.changes.count { it.pressed }
-                        if (control.maxPointers > 0 && pointerCount > control.maxPointers) {
-                            continue
-                        }
-                        if (down.changes.any { it.pressed } && !pressed) {
-                            pressed = true
-                            events.onButton(control, true)
-                            var slopCancelled = false
-                            do {
-                                val event = awaitPointerEvent()
-                                if (!slopCancelled && control.touchSlopDp > 0) {
-                                    val p = event.changes.firstOrNull { it.pressed }?.position
-                                    if (p != null && TouchSlop.isOutside(
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val cur = latestControl.value
+                    val evs = latestEvents.value
+                    if (cur.maxPointers > 0 && currentEvent.changes.count { it.pressed } > cur.maxPointers) {
+                        return@awaitEachGesture
+                    }
+                    down.consume()
+                    pressed = true
+                    evs.onButton(cur, true)
+                    var slopCancelled = false
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.id == down.id }
+                            if (active != null && active.pressed) {
+                                active.consume()
+                                if (!slopCancelled && cur.touchSlopDp > 0) {
+                                    val p = active.position
+                                    if (TouchSlop.isOutside(
                                             p.x, p.y,
                                             size.width.toFloat(), size.height.toFloat(),
                                             slopPx
@@ -403,14 +412,15 @@ private fun PressableControl(
                                     ) {
                                         slopCancelled = true
                                         pressed = false
-                                        events.onButton(control, false)
+                                        evs.onButton(cur, false)
                                     }
                                 }
-                            } while (event.changes.any { it.pressed })
-                            if (!slopCancelled) {
-                                pressed = false
-                                events.onButton(control, false)
                             }
+                        } while (event.changes.any { it.id == down.id && it.pressed })
+                    } finally {
+                        if (!slopCancelled && pressed) {
+                            pressed = false
+                            evs.onButton(cur, false)
                         }
                     }
                 }
@@ -542,6 +552,8 @@ private fun StickControl(
         var clickJob by remember { mutableStateOf<Job?>(null) }
         val clickScope = rememberCoroutineScope()
         var clickSent by remember { mutableStateOf(false) }
+        val latestControl = rememberUpdatedState(control)
+        val latestEvents = rememberUpdatedState(events)
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -588,54 +600,65 @@ private fun StickControl(
                         }
                     }
                     .pointerInput(control.id, squareGate, radiusPx) {
-                        detectDragGestures(
-                            onDragStart = {
-                                if (control.stickClickIndex >= 0) {
-                                    clickSent = false
-                                    clickJob?.cancel()
-                                    clickJob = clickScope.launch {
-                                        delay(350)
-                                        if (knob.getDistance() < radiusPx * 0.18f) {
-                                            clickSent = true
-                                            events.onStickClick(control, true)
-                                        }
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            fun applyStickAt(pos: Offset) {
+                                val cur = latestControl.value
+                                val evs = latestEvents.value
+                                val rawDelta = pos - center
+                                val clamped = if (squareGate) {
+                                    Offset(
+                                        rawDelta.x.coerceIn(-radiusPx, radiusPx),
+                                        rawDelta.y.coerceIn(-radiusPx, radiusPx)
+                                    )
+                                } else {
+                                    val dist = rawDelta.getDistance()
+                                    if (dist > radiusPx) rawDelta * (radiusPx / dist) else rawDelta
+                                }
+                                knob = clamped
+                                evs.onStick(
+                                    cur,
+                                    (clamped.x / radiusPx).coerceIn(-1f, 1f),
+                                    (clamped.y / radiusPx).coerceIn(-1f, 1f)
+                                )
+                            }
+                            applyStickAt(down.position)
+                            val startControl = latestControl.value
+                            if (startControl.stickClickIndex >= 0) {
+                                clickSent = false
+                                clickJob?.cancel()
+                                clickJob = clickScope.launch {
+                                    delay(350)
+                                    if (knob.getDistance() < radiusPx * 0.18f) {
+                                        clickSent = true
+                                        latestEvents.value.onStickClick(latestControl.value, true)
                                     }
                                 }
-                            },
-                            onDragEnd = {
+                            }
+                            try {
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val active = event.changes.firstOrNull { it.id == down.id }
+                                    if (active != null && active.pressed) {
+                                        active.consume()
+                                        applyStickAt(active.position)
+                                    }
+                                } while (event.changes.any { it.id == down.id && it.pressed })
+                            } finally {
                                 clickJob?.cancel()
-                                if (clickSent) { events.onStickClick(control, false); clickSent = false }
-                                if (!control.stickSticky) {
-                                    knob = Offset.Zero
-                                    events.onStick(control, 0f, 0f)
+                                val cur = latestControl.value
+                                val evs = latestEvents.value
+                                if (clickSent) {
+                                    evs.onStickClick(cur, false)
+                                    clickSent = false
                                 }
-                            },
-                            onDragCancel = {
-                                clickJob?.cancel()
-                                if (clickSent) { events.onStickClick(control, false); clickSent = false }
-                                if (!control.stickSticky) {
+                                if (!cur.stickSticky) {
                                     knob = Offset.Zero
-                                    events.onStick(control, 0f, 0f)
+                                    evs.onStick(cur, 0f, 0f)
                                 }
                             }
-                        ) { change, drag ->
-                            change.consume()
-                            val next = knob + drag
-                            val clamped = if (squareGate) {
-                                Offset(
-                                    next.x.coerceIn(-radiusPx, radiusPx),
-                                    next.y.coerceIn(-radiusPx, radiusPx)
-                                )
-                            } else {
-                                val dist = next.getDistance()
-                                if (dist > radiusPx) next * (radiusPx / dist) else next
-                            }
-                            knob = clamped
-                            events.onStick(
-                                control,
-                                (clamped.x / radiusPx).coerceIn(-1f, 1f),
-                                (clamped.y / radiusPx).coerceIn(-1f, 1f)
-                            )
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -700,6 +723,8 @@ private fun DpadControl(
         var dxState by remember { mutableFloatStateOf(0f) }
         var dyState by remember { mutableFloatStateOf(0f) }
         var touching by remember { mutableStateOf(false) }
+        val latestControl = rememberUpdatedState(control)
+        val latestEvents = rememberUpdatedState(events)
 
         val upLit = touching && dyState < -0.28f
         val downLit = touching && dyState > 0.28f
@@ -734,25 +759,34 @@ private fun DpadControl(
                     CircleShape
                 )
                 .border(1.dp, Color(0xFF231F2C), CircleShape)
-                .pointerInput(control.id) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull()
-                            if (change != null && change.pressed) {
-                                val nx = ((change.position.x - size.width / 2f) / (sizePx / 2f)).coerceIn(-1f, 1f)
-                                val ny = ((change.position.y - size.height / 2f) / (sizePx / 2f)).coerceIn(-1f, 1f)
-                                touching = true
-                                dxState = nx
-                                dyState = ny
-                                events.onDpadTouch(control, nx, ny)
-                            } else {
-                                if (touching) {
-                                    touching = false
-                                    dxState = 0f
-                                    dyState = 0f
-                                    events.onDpadRelease(control)
+                .pointerInput(control.id, sizePx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        fun updateDpadAt(pos: Offset) {
+                            val nx = ((pos.x - size.width / 2f) / (sizePx / 2f)).coerceIn(-1f, 1f)
+                            val ny = ((pos.y - size.height / 2f) / (sizePx / 2f)).coerceIn(-1f, 1f)
+                            touching = true
+                            dxState = nx
+                            dyState = ny
+                            latestEvents.value.onDpadTouch(latestControl.value, nx, ny)
+                        }
+                        updateDpadAt(down.position)
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.firstOrNull { it.id == down.id }
+                                if (active != null && active.pressed) {
+                                    active.consume()
+                                    updateDpadAt(active.position)
                                 }
+                            } while (event.changes.any { it.id == down.id && it.pressed })
+                        } finally {
+                            if (touching) {
+                                touching = false
+                                dxState = 0f
+                                dyState = 0f
+                                latestEvents.value.onDpadRelease(latestControl.value)
                             }
                         }
                     }

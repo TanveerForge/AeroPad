@@ -67,6 +67,8 @@ import com.aeropad.console.data.layout.StudioDocuments
 import com.aeropad.console.di.studioViewModel
 import com.aeropad.console.domain.FlickDetector
 import com.aeropad.console.domain.FlickMapping
+import com.aeropad.console.model.GamepadMappingMode
+import com.aeropad.console.model.HidDescriptorMode
 import com.aeropad.console.model.gamepad.GamepadControlSpec
 import com.aeropad.console.ui.components.NotConnectedBanner
 import com.aeropad.console.ui.components.isLandscape
@@ -75,6 +77,7 @@ import com.aeropad.console.ui.gamepad.GamepadEvents
 import com.aeropad.console.ui.studio.Blueprint
 import com.aeropad.console.ui.studio.CodeLabel
 import com.aeropad.console.ui.studio.Edge
+import com.aeropad.console.ui.studio.FilterTabs
 import com.aeropad.console.ui.studio.StudioRow
 import com.aeropad.console.ui.studio.StudioTopAppBar
 import com.aeropad.console.ui.theme.Graphite
@@ -187,6 +190,14 @@ private fun GamepadConsolePlayer(viewModel: GamepadBuilderViewModel) {
     val flickEnabled by viewModel.flickEnabled.collectAsStateWithLifecycle()
     val strafeEnabled by viewModel.strafeEnabled.collectAsStateWithLifecycle()
     val showHistory by viewModel.showInputHistory.collectAsStateWithLifecycle()
+    val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    val gamepadSettings by viewModel.gamepadSettings.collectAsStateWithLifecycle()
+    val mappingMode = gamepadSettings.mappingMode
+    val modeShortLabel = when (mappingMode) {
+        GamepadMappingMode.HID_GAMEPAD -> "HID"
+        GamepadMappingMode.KEYBOARD_FALLBACK -> "KEYS"
+        GamepadMappingMode.MOUSE_KEYBOARD -> "HYBRID"
+    }
 
     val profile = playing ?: return
     var showProSheet by rememberSaveable { mutableStateOf(false) }
@@ -309,7 +320,7 @@ private fun GamepadConsolePlayer(viewModel: GamepadBuilderViewModel) {
                 // Live input & connection indicator
                 CodeLabel(
                     text = buildString {
-                        append(if (isConnected) "HID LIVE" else "PREVIEW")
+                        append(if (isConnected) "$modeShortLabel LIVE" else "PREVIEW")
                         if (lastPressed.isNotBlank()) append("  ·  $lastPressed")
                         if (activeProBadges.isNotEmpty()) append("  ·  ${activeProBadges.joinToString("+")}")
                     },
@@ -317,6 +328,59 @@ private fun GamepadConsolePlayer(viewModel: GamepadBuilderViewModel) {
                     size = 8.5.sp,
                     modifier = Modifier.weight(1f)
                 )
+
+                if (appSettings.effectiveDescriptorMode() == HidDescriptorMode.DESKTOP &&
+                    mappingMode == GamepadMappingMode.HID_GAMEPAD
+                ) {
+                    val hidEnableShape = RoundedCornerShape(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(hidEnableShape)
+                            .background(Signal)
+                            .clickable(role = Role.Button) {
+                                viewModel.setHidDescriptorMode(HidDescriptorMode.GAMEPAD)
+                            }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Enable HID",
+                            fontFamily = StudioSans,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = Ink
+                        )
+                    }
+                }
+
+                // 1-tap mode cycler (HID -> KEYS -> HYBRID) for PC / Steam / DirectInput games
+                val modeShape = RoundedCornerShape(10.dp)
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(modeShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(0.8.dp, MaterialTheme.colorScheme.outline, modeShape)
+                        .clickable(role = Role.Button) {
+                            val next = when (mappingMode) {
+                                GamepadMappingMode.HID_GAMEPAD -> GamepadMappingMode.KEYBOARD_FALLBACK
+                                GamepadMappingMode.KEYBOARD_FALLBACK -> GamepadMappingMode.MOUSE_KEYBOARD
+                                GamepadMappingMode.MOUSE_KEYBOARD -> GamepadMappingMode.HID_GAMEPAD
+                            }
+                            viewModel.setMappingMode(next)
+                        }
+                        .padding(horizontal = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = modeShortLabel,
+                        fontFamily = StudioSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
 
                 // Quick Edit button
                 val editShape = RoundedCornerShape(10.dp)
@@ -423,6 +487,45 @@ private fun GamepadConsolePlayer(viewModel: GamepadBuilderViewModel) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 NotConnectedBanner(!isConnected)
+
+                if (appSettings.effectiveDescriptorMode() == HidDescriptorMode.DESKTOP &&
+                    mappingMode == GamepadMappingMode.HID_GAMEPAD
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Mac / Desktop HID active — enable Gamepad HID or use Keyboard/Hybrid.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = { viewModel.setHidDescriptorMode(HidDescriptorMode.GAMEPAD) }
+                        ) {
+                            Text("Enable Gamepad HID")
+                        }
+                    }
+                }
+
+                FilterTabs(
+                    labels = listOf("HID gamepad", "Keyboard", "Hybrid"),
+                    selected = when (mappingMode) {
+                        GamepadMappingMode.HID_GAMEPAD -> "HID gamepad"
+                        GamepadMappingMode.KEYBOARD_FALLBACK -> "Keyboard"
+                        GamepadMappingMode.MOUSE_KEYBOARD -> "Hybrid"
+                    },
+                    onSelect = { tab ->
+                        viewModel.setMappingMode(
+                            when (tab) {
+                                "Keyboard" -> GamepadMappingMode.KEYBOARD_FALLBACK
+                                "Hybrid" -> GamepadMappingMode.MOUSE_KEYBOARD
+                                else -> GamepadMappingMode.HID_GAMEPAD
+                            }
+                        )
+                    }
+                )
 
                 // Full-height Graphite Hardware Console Card (matches GamepadScreen portrait)
                 val consoleCardShape = RoundedCornerShape(22.dp)
@@ -600,6 +703,31 @@ private fun PlayerProTuningSheet(
         ) {
             CodeLabel("PRO GAMEPAD CONSOLE", color = MaterialTheme.colorScheme.primary)
             Text("Pro gamepad tuning", style = MaterialTheme.typography.headlineMedium)
+
+            val gamepadSettings by viewModel.gamepadSettings.collectAsStateWithLifecycle()
+            Text("PC & console output mode", style = MaterialTheme.typography.titleSmall)
+            FilterTabs(
+                labels = listOf("HID gamepad", "Keyboard", "Hybrid"),
+                selected = when (gamepadSettings.mappingMode) {
+                    GamepadMappingMode.HID_GAMEPAD -> "HID gamepad"
+                    GamepadMappingMode.KEYBOARD_FALLBACK -> "Keyboard"
+                    GamepadMappingMode.MOUSE_KEYBOARD -> "Hybrid"
+                },
+                onSelect = { tab ->
+                    viewModel.setMappingMode(
+                        when (tab) {
+                            "Keyboard" -> GamepadMappingMode.KEYBOARD_FALLBACK
+                            "Hybrid" -> GamepadMappingMode.MOUSE_KEYBOARD
+                            else -> GamepadMappingMode.HID_GAMEPAD
+                        }
+                    )
+                }
+            )
+            Text(
+                text = "HID gamepad works with Steam Input, DirectInput & Android. Use Keyboard (WASD + Space/E/R) or Hybrid (WASD + 60 Hz Mouse Look + L2/R2 Aim/Fire) for PC games without controller mapping.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             if (viewModel.hasGyro) {
                 ConsoleToggleRow(

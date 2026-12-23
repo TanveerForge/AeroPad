@@ -24,7 +24,7 @@ interface HidRuntime : HidController {
     fun isExtendedDescriptorActive(): Boolean
 
     fun activeDescriptorMode(): HidDescriptorMode =
-        if (isExtendedDescriptorActive()) HidDescriptorMode.EXTENDED else HidDescriptorMode.DESKTOP
+        if (isExtendedDescriptorActive()) HidDescriptorMode.EXTENDED else HidDescriptorMode.GAMEPAD
 
     fun isBootProtocolActive(): Boolean = false
 

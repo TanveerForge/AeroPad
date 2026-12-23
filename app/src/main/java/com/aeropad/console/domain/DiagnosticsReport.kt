@@ -31,7 +31,7 @@ object DiagnosticsReport {
         appendLine("Link state: ${stateLabel(state)}")
         appendLine("Extended HID reports: ${if (extended) "on" else "off"}")
         val resolvedMode = descriptorMode
-            ?: if (extended) HidDescriptorMode.EXTENDED else HidDescriptorMode.DESKTOP
+            ?: if (extended) HidDescriptorMode.EXTENDED else HidDescriptorMode.GAMEPAD
         appendLine(
             "HID profile: ${resolvedMode.label} | Protocol: ${if (bootProtocol) "Boot (3B mouse)" else "Report"}"
         )

@@ -163,7 +163,7 @@ fun MouseScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${descriptorMode.label} HID active.",
+                        text = "${descriptorMode.label} HID · using a Mac?",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -173,7 +173,7 @@ fun MouseScreen(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
                         Text(
-                            text = "Use Desktop (Mac / PC)",
+                            text = "Switch to Mac mode",
                             style = MaterialTheme.typography.labelSmall
                         )
                     }

@@ -2,6 +2,7 @@ package com.aeropad.console.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.aeropad.console.domain.GamepadKeyboardBridge
 import com.aeropad.console.domain.SettingsStore
 import com.aeropad.console.domain.usecase.ObserveConnectionUseCase
 import com.aeropad.console.domain.usecase.SendHidActionUseCase
@@ -19,6 +20,8 @@ import com.aeropad.console.model.HidKeys
 import com.aeropad.console.model.KeyboardSettings
 import com.aeropad.console.model.MouseButton
 import com.aeropad.console.model.MouseSettings
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -101,9 +104,36 @@ class RemoteControlViewModel constructor(
         sendAction(action)
     }
 
-    // ------------------------------------------------------------------
-    // Mouse
-    // ------------------------------------------------------------------
+    private var powerSequenceJob: Job? = null
+
+    /**
+     * Executes an ordered multi-step Windows power HID sequence (`Win+R` command
+     * or `Win+X` menu navigation) without overlapping concurrent runs.
+     */
+    fun runPowerSequence(
+        steps: List<com.aeropad.console.domain.PowerStep>,
+        onComplete: () -> Unit = {}
+    ) {
+        if (steps.isEmpty()) return
+        if (!isConnected.value) {
+            dispatch(steps.first().action, isDiscreteTap = true)
+            onComplete()
+            return
+        }
+        powerSequenceJob?.cancel()
+        powerSequenceJob = viewModelScope.launch {
+            try {
+                for (step in steps) {
+                    sendAction(step.action)
+                    if (step.delayAfterMs > 0L) {
+                        delay(step.delayAfterMs)
+                    }
+                }
+            } finally {
+                onComplete()
+            }
+        }
+    }
 
     // OPTIMIZATION: shared TrackpadEngine (was ~30 duplicated lines).
     private val trackpad = com.aeropad.console.domain.TrackpadEngine({ mouseSettings.value })
@@ -307,74 +337,153 @@ class RemoteControlViewModel constructor(
     // ------------------------------------------------------------------
 
     private var gamepadState = GamepadSnapshot()
-    // H1 fix — edge-trigger state for KEYBOARD_FALLBACK stick direction.
+    private var lastBridgedFrame = HidAction.KeyboardFrame()
+    private var hybridLeftMouseDown = false
+    private var hybridRightMouseDown = false
+    private var hybridCameraJob: Job? = null
+    // Kept for legacy source compatibility.
     private var lastFallbackStickKey: Byte? = null
 
-    /** Left/right stick position (-1..1), already normalized by the UI. */
-    fun onStick(left: Boolean, rawX: Float, rawY: Float) {
+    private fun clearBridgedGamepadOutputs() {
+        hybridCameraJob?.cancel()
+        hybridCameraJob = null
+        if (hybridLeftMouseDown) {
+            hybridLeftMouseDown = false
+            sendAction(HidAction.MouseUp(MouseButton.LEFT))
+        }
+        if (hybridRightMouseDown) {
+            hybridRightMouseDown = false
+            sendAction(HidAction.MouseUp(MouseButton.RIGHT))
+        }
+        if (lastBridgedFrame != HidAction.KeyboardFrame()) {
+            lastBridgedFrame = HidAction.KeyboardFrame()
+            sendAction(lastBridgedFrame)
+        }
+        if (lastFallbackStickKey != null) {
+            lastFallbackStickKey = null
+            sendAction(HidAction.KeyRelease)
+        }
+    }
+
+    private fun syncHybridCameraLoop() {
         val gs = gamepadSettings.value
-        when (gs.mappingMode) {
-            GamepadMappingMode.HID_GAMEPAD -> {
-                val g = PointerMath.joystickGain(gs.joystickSensitivity)
-                val (x, y) = PointerMath.applyDeadZone(
-                    (rawX * g).coerceIn(-1f, 1f),
-                    (rawY * g).coerceIn(-1f, 1f),
-                    gs.deadZone
+        if (gs.mappingMode != GamepadMappingMode.MOUSE_KEYBOARD) {
+            hybridCameraJob?.cancel()
+            hybridCameraJob = null
+            return
+        }
+        val (dx, dy) = GamepadKeyboardBridge.cameraDelta(
+            gamepadState.rightX,
+            gamepadState.rightY,
+            gs.joystickSensitivity
+        )
+        if (dx == 0 && dy == 0) {
+            hybridCameraJob?.cancel()
+            hybridCameraJob = null
+            return
+        }
+        if (hybridCameraJob?.isActive == true) return
+        hybridCameraJob = viewModelScope.launch {
+            while (true) {
+                val curGs = gamepadSettings.value
+                if (curGs.mappingMode != GamepadMappingMode.MOUSE_KEYBOARD) break
+                val (stepX, stepY) = GamepadKeyboardBridge.cameraDelta(
+                    gamepadState.rightX,
+                    gamepadState.rightY,
+                    curGs.joystickSensitivity
                 )
-                gamepadState = if (left) gamepadState.copy(leftX = x, leftY = y)
-                else gamepadState.copy(rightX = x, rightY = y)
+                if (stepX == 0 && stepY == 0) break
+                sendAction(HidAction.MouseMove(stepX, stepY))
+                delay(16L)
+            }
+            hybridCameraJob = null
+        }
+    }
+
+    private fun emitGamepadState() {
+        when (gamepadSettings.value.mappingMode) {
+            GamepadMappingMode.HID_GAMEPAD -> {
+                clearBridgedGamepadOutputs()
                 sendAction(HidAction.GamepadUpdate(gamepadState))
             }
-            GamepadMappingMode.MOUSE_KEYBOARD -> {
-                if (left) {
-                    // Left stick drives the mouse pointer.
-                    val (x, y) = PointerMath.applyDeadZone(rawX, rawY, gs.deadZone)
-                    val speed = 12f * PointerMath.joystickGain(gs.joystickSensitivity)
-                    val dx = (x * speed).toInt()
-                    val dy = (y * speed).toInt()
-                    if (dx != 0 || dy != 0) sendAction(HidAction.MouseMove(dx, dy))
+            GamepadMappingMode.KEYBOARD_FALLBACK -> {
+                hybridCameraJob?.cancel()
+                hybridCameraJob = null
+                if (hybridLeftMouseDown) {
+                    hybridLeftMouseDown = false
+                    sendAction(HidAction.MouseUp(MouseButton.LEFT))
+                }
+                if (hybridRightMouseDown) {
+                    hybridRightMouseDown = false
+                    sendAction(HidAction.MouseUp(MouseButton.RIGHT))
+                }
+                val nextFrame = GamepadKeyboardBridge.toKeyboardFrame(
+                    gamepadState,
+                    hybridMouse = false
+                )
+                if (nextFrame != lastBridgedFrame) {
+                    lastBridgedFrame = nextFrame
+                    sendAction(nextFrame)
                 }
             }
-            GamepadMappingMode.KEYBOARD_FALLBACK -> {
-                // H1 fix (v3.6.0) — hold the arrow key instead of tapping it.
-                //
-                // v3.4.0 flooded the PC with ~100 key taps per second (one per
-                // stick event). v3.5.0 over-corrected: it emitted ONE tap per
-                // direction change, so holding the stick moved the character a
-                // single step and then stopped.
-                //
-                // Correct behaviour: key DOWN when the direction becomes active,
-                // key RELEASE when it changes or the stick recentres — i.e. real
-                // press-and-hold, which is what a D-pad does.
-                if (!left) return
-                val (x, y) = PointerMath.applyDeadZone(rawX, rawY, gs.deadZone)
-                val nextKey = fallbackStickKeyFor(x, y)
-                if (nextKey != lastFallbackStickKey) {
-                    if (lastFallbackStickKey != null) {
-                        sendAction(HidAction.KeyRelease)
-                    }
-                    lastFallbackStickKey = nextKey
-                    if (nextKey != null) {
-                        sendAction(HidAction.KeyDown(nextKey))
-                    }
+            GamepadMappingMode.MOUSE_KEYBOARD -> {
+                val nextFrame = GamepadKeyboardBridge.toKeyboardFrame(
+                    gamepadState,
+                    hybridMouse = true
+                )
+                if (nextFrame != lastBridgedFrame) {
+                    lastBridgedFrame = nextFrame
+                    sendAction(nextFrame)
                 }
+                val wantLeft = GamepadKeyboardBridge.isHybridLeftMouseDown(gamepadState)
+                if (wantLeft != hybridLeftMouseDown) {
+                    hybridLeftMouseDown = wantLeft
+                    sendAction(
+                        if (wantLeft) HidAction.MouseDown(MouseButton.LEFT)
+                        else HidAction.MouseUp(MouseButton.LEFT)
+                    )
+                }
+                val wantRight = GamepadKeyboardBridge.isHybridRightMouseDown(gamepadState)
+                if (wantRight != hybridRightMouseDown) {
+                    hybridRightMouseDown = wantRight
+                    sendAction(
+                        if (wantRight) HidAction.MouseDown(MouseButton.RIGHT)
+                        else HidAction.MouseUp(MouseButton.RIGHT)
+                    )
+                }
+                syncHybridCameraLoop()
             }
         }
     }
 
-    /** Round 7 — analog trigger 0..1 (pressure-style, HID axes Rx/Ry). */
-    fun onTrigger(right: Boolean, pressure: Float) {
-        if (gamepadSettings.value.mappingMode != GamepadMappingMode.HID_GAMEPAD) return
-        val p = pressure.coerceIn(0f, 1f)
-        gamepadState = if (right) gamepadState.copy(rightTrigger = p)
-        else gamepadState.copy(leftTrigger = p)
-        sendAction(HidAction.GamepadUpdate(gamepadState))
+    /** Left/right stick position (-1..1), already normalized by the UI. */
+    fun onStick(left: Boolean, rawX: Float, rawY: Float) {
+        val gs = gamepadSettings.value
+        val g = PointerMath.joystickGain(gs.joystickSensitivity)
+        val (x, y) = PointerMath.applyDeadZone(
+            (rawX * g).coerceIn(-1f, 1f),
+            (rawY * g).coerceIn(-1f, 1f),
+            gs.deadZone
+        )
+        gamepadState = if (left) gamepadState.copy(leftX = x, leftY = y)
+        else gamepadState.copy(rightX = x, rightY = y)
+        emitGamepadState()
     }
 
-    /** Round 7 — tilt steering (left X) + gyro aiming (right stick). */
+    /** Analog + digital trigger 0..1 (sets both Rx/Ry axes and L2/R2 button bits). */
+    fun onTrigger(right: Boolean, pressure: Float) {
+        val p = pressure.coerceIn(0f, 1f)
+        val engaged = p >= 0.22f
+        val button = if (right) GamepadButton.R2 else GamepadButton.L2
+        val withBtn = if (engaged) gamepadState.press(button) else gamepadState.release(button)
+        gamepadState = if (right) withBtn.copy(rightTrigger = p)
+        else withBtn.copy(leftTrigger = p)
+        emitGamepadState()
+    }
+
+    /** Tilt steering (left X) + gyro aiming (right stick). */
     fun onMotion(steer: Float, aimX: Float, aimY: Float) {
         val gs = gamepadSettings.value
-        if (gs.mappingMode != GamepadMappingMode.HID_GAMEPAD) return
         if (!gs.gyroAim && !gs.tiltSteer) return
         var s = gamepadState
         if (gs.tiltSteer) {
@@ -389,49 +498,25 @@ class RemoteControlViewModel constructor(
             )
         }
         gamepadState = s
-        sendAction(HidAction.GamepadUpdate(s))
+        emitGamepadState()
     }
 
     fun onGamepadButton(button: GamepadButton, pressed: Boolean) {
-        when (gamepadSettings.value.mappingMode) {
-            GamepadMappingMode.HID_GAMEPAD -> {
-                gamepadState = if (pressed) gamepadState.press(button) else gamepadState.release(button)
-                sendAction(HidAction.GamepadUpdate(gamepadState))
-            }
-            else -> {
-                // Fallback modes: map buttons to keyboard keys on press only.
-                if (pressed) {
-                    GamepadKeyboardMapping.DEFAULT[button]?.let { keyTap(it) }
-                }
-            }
-        }
+        gamepadState = if (pressed) gamepadState.press(button) else gamepadState.release(button)
+        emitGamepadState()
     }
 
     fun onDpad(direction: DpadDirection) {
-        when (gamepadSettings.value.mappingMode) {
-            GamepadMappingMode.HID_GAMEPAD -> {
-                gamepadState = gamepadState.withDpad(direction)
-                sendAction(HidAction.GamepadUpdate(gamepadState))
-            }
-            else -> when (direction) {
-                DpadDirection.UP -> keyTap(HidKeys.ARROW_UP)
-                DpadDirection.DOWN -> keyTap(HidKeys.ARROW_DOWN)
-                DpadDirection.LEFT -> keyTap(HidKeys.ARROW_LEFT)
-                DpadDirection.RIGHT -> keyTap(HidKeys.ARROW_RIGHT)
-                else -> Unit
-            }
-        }
+        gamepadState = gamepadState.withDpad(direction)
+        emitGamepadState()
     }
 
     /** Center sticks + release everything (call when leaving the screen). */
     fun resetGamepad() {
+        val hadGamepadActivity = gamepadState != GamepadSnapshot()
         gamepadState = GamepadSnapshot()
-        // H1 — never leave a fallback arrow key stuck down.
-        if (lastFallbackStickKey != null) {
-            sendAction(HidAction.KeyRelease)
-            lastFallbackStickKey = null
-        }
-        if (gamepadSettings.value.mappingMode == GamepadMappingMode.HID_GAMEPAD) {
+        clearBridgedGamepadOutputs()
+        if (hadGamepadActivity || gamepadSettings.value.mappingMode == GamepadMappingMode.HID_GAMEPAD) {
             sendAction(HidAction.GamepadUpdate(gamepadState))
         }
     }
@@ -453,7 +538,13 @@ class RemoteControlViewModel constructor(
                 if (!connected) {
                     _dragLock.value = false
                     _scrollMode.value = false
+                    hybridCameraJob?.cancel()
+                    hybridCameraJob = null
+                    hybridLeftMouseDown = false
+                    hybridRightMouseDown = false
+                    lastBridgedFrame = HidAction.KeyboardFrame()
                     lastFallbackStickKey = null
+                    gamepadState = GamepadSnapshot()
                     // F3 — never leave a modifier latched across a reconnect.
                     keyboardModifiers.clear()
                 }

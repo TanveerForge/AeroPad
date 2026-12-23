@@ -75,6 +75,7 @@ import com.aeropad.console.ui.screens.macros.MacrosScreen
 import com.aeropad.console.ui.screens.mouse.MouseScreen
 import com.aeropad.console.ui.screens.multimedia.MultimediaScreen
 import com.aeropad.console.ui.screens.numpad.NumpadScreen
+import com.aeropad.console.ui.screens.power.WindowsPowerScreen
 import com.aeropad.console.ui.screens.presenter.PresenterScreen
 import com.aeropad.console.ui.screens.settings.SettingsScreen as AdvancedSettingsScreen
 import com.aeropad.console.ui.screens.SettingsScreen
@@ -101,6 +102,7 @@ object Routes {
     const val ANDROID = "android_remote"
     const val TOUCH = "touch_screen"
     const val SHORTCUTS = "shortcut_decks"
+    const val WINDOWS_POWER = "windows_power"
     const val TEXT = "text_clips"
     const val MY_LAYOUT = "my_layout"
     const val SETTINGS = "settings"
@@ -331,7 +333,15 @@ fun AeroPadApp(
             )
         }
         composable(Routes.TOUCH) { TouchControlScreen(onBack = back) }
-        composable(Routes.SHORTCUTS) { ShortcutDeckScreen(onBack = back) }
+        composable(Routes.SHORTCUTS) {
+            ShortcutDeckScreen(
+                onBack = back,
+                onOpenWindowsPower = {
+                    navController.navigate(Routes.WINDOWS_POWER) { launchSingleTop = true }
+                }
+            )
+        }
+        composable(Routes.WINDOWS_POWER) { WindowsPowerScreen(onBack = back) }
         composable(Routes.TEXT) { TextToolsScreen(onBack = back) }
         composable(Routes.MY_LAYOUT) { MyLayoutScreen(onBack = back) }
         composable(Routes.CONNECTION_HEALTH) {
@@ -357,7 +367,14 @@ fun AeroPadApp(
         composable(Routes.MACROS) { MacrosScreen(onBack = back) }
         composable(Routes.GAMEPAD_BUILDER) { GamepadBuilderScreen(onBack = back) }
         composable(Routes.FULL_KEYBOARD) { FullKeyboardScreen(onBack = back) }
-        composable(Routes.PC_COMBO) { PcComboScreen(onBack = back) }
+        composable(Routes.PC_COMBO) {
+            PcComboScreen(
+                onBack = back,
+                onOpenPower = {
+                    navController.navigate(Routes.WINDOWS_POWER) { launchSingleTop = true }
+                }
+            )
+        }
         composable(Routes.AIR_MOUSE) { AirMouseScreen(onBack = back) }
         composable(
             route = "${Routes.LAYOUT_EDITOR}/{profileId}",

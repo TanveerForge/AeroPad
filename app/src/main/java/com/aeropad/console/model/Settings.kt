@@ -22,15 +22,15 @@ enum class PowerProfile(val label: String, val sensorSamplingUs: Int) {
 
 /**
  * Bluetooth HID report descriptor profile advertised over SDP:
- *  - [DESKTOP]: Keyboard + Mouse + Consumer + System only (no Gamepad or Touch Digitizer).
- *    Default mode — ensures macOS `AppleUserHIDEventDriver` dispatches trackpad pointer
- *    movement reliably while keeping full PC/Mac/TV keyboard, mouse, wheel, and media support.
- *  - [GAMEPAD]: Adds the 16-button HID Gamepad collection for native controller play.
- *  - [EXTENDED]: Adds horizontal AC Pan wheel, 2-contact Touch Digitizer, and analog triggers.
+ *  - [GAMEPAD]: Default — Keyboard + Mouse + Consumer + System + 16-button HID Gamepad
+ *    (Report IDs 1–5). Works out of the box for Windows, Android, Linux, SteamOS, and Smart TVs.
+ *  - [DESKTOP]: Keyboard + Mouse + Consumer + System only (omits Gamepad and Digitizer).
+ *    Recommended when pairing with macOS so `AppleUserHIDEventDriver` routes trackpad movement cleanly.
+ *  - [EXTENDED]: Adds horizontal AC Pan wheel, 2-contact Touch Digitizer, and 9-byte analog triggers.
  */
 enum class HidDescriptorMode(val label: String) {
-    DESKTOP("Desktop (Mac / PC)"),
-    GAMEPAD("Console + Gamepad"),
+    GAMEPAD("Standard (PC + Gamepad)"),
+    DESKTOP("Mac / Desktop"),
     EXTENDED("Extended Digitizer")
 }
 
@@ -75,9 +75,10 @@ data class AppSettings(
     /** Round 9 — register the extended HID descriptor (touch digitizer +
      *  analog triggers). Kept in sync with [hidDescriptorMode]. */
     val extendedReports: Boolean = false,
-    /** Bluetooth HID descriptor profile. Defaults to [HidDescriptorMode.DESKTOP]
-     *  so macOS trackpads work out of the box without Gamepad/Digitizer conflicts. */
-    val hidDescriptorMode: HidDescriptorMode = HidDescriptorMode.DESKTOP,
+    /** Bluetooth HID descriptor profile. Defaults to [HidDescriptorMode.GAMEPAD]
+     *  so Windows, Android, Linux, and consoles enumerate keyboard, mouse, and
+     *  HID gamepad out of the box; macOS users can switch to [HidDescriptorMode.DESKTOP]. */
+    val hidDescriptorMode: HidDescriptorMode = HidDescriptorMode.GAMEPAD,
     /** A12 — one-tap power profile (Performance / Balanced / Battery saver). */
     val powerProfile: PowerProfile = PowerProfile.BALANCED,
     /** Round 9 — accent colour id (see AccentPalette). */

@@ -265,6 +265,7 @@ internal fun GamepadConsoleEditor(viewModel: GamepadBuilderViewModel) {
             onRedo = viewModel::redo,
             onTogglePreview = viewModel::togglePreview,
             onToggleMaximize = { landscapeDeckMaximized = !landscapeDeckMaximized },
+            onPlay = viewModel::saveAndPlayDraft,
             onSave = viewModel::saveDraft
         )
 
@@ -515,6 +516,7 @@ private fun EditorConsoleTopBar(
     onRedo: () -> Unit,
     onTogglePreview: () -> Unit,
     onToggleMaximize: () -> Unit,
+    onPlay: () -> Unit,
     onSave: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
@@ -626,6 +628,37 @@ private fun EditorConsoleTopBar(
                         if (deckMaximized) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         contentDescription = if (deckMaximized) "Show workbench" else "Full deck view",
                         modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(5.dp))
+
+            val playShape = RoundedCornerShape(10.dp)
+            Row(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(playShape)
+                    .background(Graphite)
+                    .border(0.8.dp, Signal.copy(alpha = 0.65f), playShape)
+                    .clickable(enabled = !saving, role = Role.Button, onClick = onPlay)
+                    .padding(horizontal = if (landscape) 9.dp else 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Outlined.PlayArrow,
+                    contentDescription = "Save and play controller",
+                    modifier = Modifier.size(15.dp),
+                    tint = Signal
+                )
+                if (landscape) {
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "Play",
+                        fontFamily = StudioSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = Color.White
                     )
                 }
             }
@@ -803,6 +836,7 @@ private fun HardwareEditorDeck(
                         )
 
                         // Interactive hit surface in Edit mode (captures tap + drag cleanly above runtime pointerInput)
+                        val latestFrame = androidx.compose.runtime.rememberUpdatedState(f)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -826,7 +860,7 @@ private fun HardwareEditorDeck(
                                     detectDragGestures(
                                         onDragStart = {
                                             viewModel.select(control.id)
-                                            val cur = viewModel.selectedControl()?.frame?.sanitized() ?: f
+                                            val cur = viewModel.selectedControl()?.frame?.sanitized() ?: latestFrame.value
                                             startX = cur.x
                                             startY = cur.y
                                             accX = 0f
@@ -843,8 +877,8 @@ private fun HardwareEditorDeck(
                                             accY += drag.y / deckSizePx.height.toFloat()
                                             var nx = startX + accX
                                             var ny = startY + accY
-                                            val curW = viewModel.selectedControl()?.frame?.w ?: f.w
-                                            val curH = viewModel.selectedControl()?.frame?.h ?: f.h
+                                            val curW = viewModel.selectedControl()?.frame?.w ?: latestFrame.value.w
+                                            val curH = viewModel.selectedControl()?.frame?.h ?: latestFrame.value.h
                                             // Soft magnetic snap to deck centerlines
                                             if (abs((nx + curW / 2f) - 0.5f) < 0.014f) nx = 0.5f - curW / 2f
                                             if (abs((ny + curH / 2f) - 0.5f) < 0.014f) ny = 0.5f - curH / 2f
@@ -889,7 +923,7 @@ private fun HardwareEditorDeck(
                                         var accH = 0f
                                         detectDragGestures(
                                             onDragStart = {
-                                                val cur = viewModel.selectedControl()?.frame?.sanitized() ?: f
+                                                val cur = viewModel.selectedControl()?.frame?.sanitized() ?: latestFrame.value
                                                 startW = cur.w
                                                 startH = cur.h
                                                 accW = 0f

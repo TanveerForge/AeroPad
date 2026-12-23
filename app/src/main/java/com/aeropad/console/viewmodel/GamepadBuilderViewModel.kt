@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.aeropad.console.data.gamepad.GamepadProfile
 import com.aeropad.console.data.gamepad.GamepadProfileRepository
 import com.aeropad.console.domain.AirMouseCore
+import com.aeropad.console.domain.GamepadKeyboardBridge
 import com.aeropad.console.sensors.MotionSensorSource
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
@@ -12,8 +13,12 @@ import kotlinx.coroutines.flow.onEach
 import com.aeropad.console.domain.GamepadRuntimeCore
 import com.aeropad.console.domain.usecase.ObserveConnectionUseCase
 import com.aeropad.console.domain.usecase.SendHidActionUseCase
+import com.aeropad.console.model.GamepadMappingMode
+import com.aeropad.console.model.GamepadSettings
 import com.aeropad.console.model.GamepadSnapshot
 import com.aeropad.console.model.HidAction
+import com.aeropad.console.model.HidDescriptorMode
+import com.aeropad.console.model.MouseButton
 import com.aeropad.console.model.gamepad.GamepadControlSpec
 import com.aeropad.console.model.gamepad.GamepadControlType
 import com.aeropad.console.model.gamepad.GamepadLayoutSpec
@@ -93,10 +98,10 @@ class GamepadBuilderViewModel constructor(
     private suspend fun tapButton(idx: Int, label: String) {
         if (idx !in 0..15) return
         hidState = GamepadRuntimeCore.withButton(hidState, idx, true)
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
         kotlinx.coroutines.delay(40)
         hidState = GamepadRuntimeCore.withButton(hidState, idx, false)
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
         recordInput(label)
     }
 
@@ -167,7 +172,7 @@ class GamepadBuilderViewModel constructor(
                     )
                     if (out != hidState.leftX) {
                         hidState = hidState.copy(leftX = out)
-                        sendAction(HidAction.GamepadUpdate(hidState))
+                        emitHidState()
                     }
                 }
                 .catch { }
@@ -177,7 +182,7 @@ class GamepadBuilderViewModel constructor(
             // Neutral wheel on exit — never leave the host stuck turning.
             if (hidState.leftX != 0f) {
                 hidState = hidState.copy(leftX = 0f)
-                sendAction(HidAction.GamepadUpdate(hidState))
+                emitHidState()
             }
         }
     }
@@ -234,7 +239,7 @@ class GamepadBuilderViewModel constructor(
                 var dir = 1f
                 while (true) {
                     hidState = hidState.copy(leftX = dir)
-                    sendAction(HidAction.GamepadUpdate(hidState))
+                    emitHidState()
                     kotlinx.coroutines.delay(_strafePeriodMs.value.toLong())
                     dir = -dir
                 }
@@ -244,7 +249,7 @@ class GamepadBuilderViewModel constructor(
             // Neutralize — never leave the host strafing.
             if (hidState.leftX != 0f) {
                 hidState = hidState.copy(leftX = 0f)
-                sendAction(HidAction.GamepadUpdate(hidState))
+                emitHidState()
             }
         }
     }
@@ -286,7 +291,7 @@ class GamepadBuilderViewModel constructor(
         val ax = if (kotlin.math.abs(aimX) < dz) 0f else aimX
         val ay = if (kotlin.math.abs(aimY) < dz) 0f else aimY
         hidState = hidState.copy(rightX = ax, rightY = ay)
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
     }
 
     private fun stopMotion() {
@@ -294,7 +299,7 @@ class GamepadBuilderViewModel constructor(
         decayJob?.cancel(); decayJob = null
         aimX = 0f; aimY = 0f
         hidState = hidState.copy(rightX = 0f, rightY = 0f)
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
     }
 
     companion object {
@@ -364,6 +369,138 @@ class GamepadBuilderViewModel constructor(
 
     // The live HID gamepad state (single source; controls fold into it).
     private var hidState = GamepadSnapshot()
+    private var lastBridgedFrame = HidAction.KeyboardFrame()
+    private var hybridLeftMouseDown = false
+    private var hybridRightMouseDown = false
+    private var hybridCameraJob: Job? = null
+    private val heldArrows = mutableMapOf<String, Int>()
+
+    val gamepadSettings: StateFlow<GamepadSettings> =
+        settingsStore.gamepadSettings.stateIn(viewModelScope, SharingStarted.Eagerly, GamepadSettings())
+
+    fun setMappingMode(mode: GamepadMappingMode) {
+        viewModelScope.launch {
+            val current = gamepadSettings.value
+            if (current.mappingMode != mode) {
+                clearBridgedOutputs()
+                settingsStore.updateGamepad(current.copy(mappingMode = mode))
+            }
+        }
+    }
+
+    fun setHidDescriptorMode(mode: HidDescriptorMode) {
+        viewModelScope.launch {
+            settingsStore.mutateApp { cur ->
+                cur.copy(
+                    hidDescriptorMode = mode,
+                    extendedReports = mode == HidDescriptorMode.EXTENDED
+                )
+            }
+        }
+    }
+
+    private fun clearBridgedOutputs() {
+        hybridCameraJob?.cancel()
+        hybridCameraJob = null
+        if (hybridLeftMouseDown) {
+            hybridLeftMouseDown = false
+            sendAction(HidAction.MouseUp(MouseButton.LEFT))
+        }
+        if (hybridRightMouseDown) {
+            hybridRightMouseDown = false
+            sendAction(HidAction.MouseUp(MouseButton.RIGHT))
+        }
+        if (lastBridgedFrame != HidAction.KeyboardFrame()) {
+            lastBridgedFrame = HidAction.KeyboardFrame()
+            sendAction(lastBridgedFrame)
+        }
+    }
+
+    private fun syncHybridCameraLoop() {
+        val gs = gamepadSettings.value
+        if (gs.mappingMode != GamepadMappingMode.MOUSE_KEYBOARD) {
+            hybridCameraJob?.cancel()
+            hybridCameraJob = null
+            return
+        }
+        val sens = _playing.value?.spec?.stickSensitivity
+            ?: _draft.value?.second?.stickSensitivity
+            ?: gs.joystickSensitivity
+        val (dx, dy) = GamepadKeyboardBridge.cameraDelta(hidState.rightX, hidState.rightY, sens)
+        if (dx == 0 && dy == 0) {
+            hybridCameraJob?.cancel()
+            hybridCameraJob = null
+            return
+        }
+        if (hybridCameraJob?.isActive == true) return
+        hybridCameraJob = viewModelScope.launch {
+            while (true) {
+                if (gamepadSettings.value.mappingMode != GamepadMappingMode.MOUSE_KEYBOARD) break
+                val curSens = _playing.value?.spec?.stickSensitivity
+                    ?: _draft.value?.second?.stickSensitivity
+                    ?: gamepadSettings.value.joystickSensitivity
+                val (stepX, stepY) = GamepadKeyboardBridge.cameraDelta(
+                    hidState.rightX,
+                    hidState.rightY,
+                    curSens
+                )
+                if (stepX == 0 && stepY == 0) break
+                sendAction(HidAction.MouseMove(stepX, stepY))
+                delay(16L)
+            }
+            hybridCameraJob = null
+        }
+    }
+
+    private fun emitHidState() {
+        when (gamepadSettings.value.mappingMode) {
+            GamepadMappingMode.HID_GAMEPAD -> {
+                clearBridgedOutputs()
+                sendAction(HidAction.GamepadUpdate(hidState))
+            }
+            GamepadMappingMode.KEYBOARD_FALLBACK -> {
+                hybridCameraJob?.cancel()
+                hybridCameraJob = null
+                if (hybridLeftMouseDown) {
+                    hybridLeftMouseDown = false
+                    sendAction(HidAction.MouseUp(MouseButton.LEFT))
+                }
+                if (hybridRightMouseDown) {
+                    hybridRightMouseDown = false
+                    sendAction(HidAction.MouseUp(MouseButton.RIGHT))
+                }
+                val nextFrame = GamepadKeyboardBridge.toKeyboardFrame(hidState, hybridMouse = false)
+                if (nextFrame != lastBridgedFrame) {
+                    lastBridgedFrame = nextFrame
+                    sendAction(nextFrame)
+                }
+            }
+            GamepadMappingMode.MOUSE_KEYBOARD -> {
+                val nextFrame = GamepadKeyboardBridge.toKeyboardFrame(hidState, hybridMouse = true)
+                if (nextFrame != lastBridgedFrame) {
+                    lastBridgedFrame = nextFrame
+                    sendAction(nextFrame)
+                }
+                val wantLeft = GamepadKeyboardBridge.isHybridLeftMouseDown(hidState)
+                if (wantLeft != hybridLeftMouseDown) {
+                    hybridLeftMouseDown = wantLeft
+                    sendAction(
+                        if (wantLeft) HidAction.MouseDown(MouseButton.LEFT)
+                        else HidAction.MouseUp(MouseButton.LEFT)
+                    )
+                }
+                val wantRight = GamepadKeyboardBridge.isHybridRightMouseDown(hidState)
+                if (wantRight != hybridRightMouseDown) {
+                    hybridRightMouseDown = wantRight
+                    sendAction(
+                        if (wantRight) HidAction.MouseDown(MouseButton.RIGHT)
+                        else HidAction.MouseUp(MouseButton.RIGHT)
+                    )
+                }
+                syncHybridCameraLoop()
+            }
+        }
+    }
 
     init {
         viewModelScope.launch { repository.seedBuiltIns() }
@@ -379,6 +516,7 @@ class GamepadBuilderViewModel constructor(
             // held rapid-fire button can't keep firing into the new profile.
             cancelRuntimeJobs()
             hidState = GamepadSnapshot()
+            clearBridgedOutputs()
             sendAction(HidAction.GamepadUpdate(hidState))
             val profile = repository.byId(id)
             _playing.value = profile
@@ -423,6 +561,7 @@ class GamepadBuilderViewModel constructor(
         pullJobs.clear()
         holdJobs.values.forEach { it.cancel() }   // V2 M1 b3
         holdJobs.clear()
+        heldArrows.clear()
         _latches.value = emptyMap()
         lastTapAt.clear()
     }
@@ -466,8 +605,11 @@ class GamepadBuilderViewModel constructor(
         mutate(withUndo = false) { it.copy(stickSensitivity = value.coerceIn(0, 100)) }
 
     fun neutralizeHid() {
-        if (hidState != GamepadSnapshot()) {
-            hidState = GamepadSnapshot()
+        val hadGamepadState = hidState != GamepadSnapshot()
+        hidState = GamepadSnapshot()
+        heldArrows.clear()
+        clearBridgedOutputs()
+        if (hadGamepadState) {
             sendAction(HidAction.GamepadUpdate(hidState))
         }
     }
@@ -579,7 +721,7 @@ class GamepadBuilderViewModel constructor(
             .toggleAfterTap(_latches.value[control.id] ?: false)
         _latches.value = _latches.value + (control.id to latched)
         hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, latched)
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
         haptics.play(control.haptic)
     }
 
@@ -591,10 +733,10 @@ class GamepadBuilderViewModel constructor(
         val index = if (isDouble) control.secondaryButtonIndex else control.buttonIndex
         viewModelScope.launch {
             hidState = GamepadRuntimeCore.withButton(hidState, index, true)
-            sendAction(HidAction.GamepadUpdate(hidState))
+            emitHidState()
             delay(40)
             hidState = GamepadRuntimeCore.withButton(hidState, index, false)
-            sendAction(HidAction.GamepadUpdate(hidState))
+            emitHidState()
         }
         haptics.play(control.haptic)
     }
@@ -603,15 +745,15 @@ class GamepadBuilderViewModel constructor(
     fun onRadialPick(control: GamepadControlSpec, index: Int) {
         viewModelScope.launch {
             hidState = GamepadRuntimeCore.withButton(hidState, index.coerceIn(0, 15), true)
-            sendAction(HidAction.GamepadUpdate(hidState))
+            emitHidState()
             delay(40)
             hidState = GamepadRuntimeCore.withButton(hidState, index.coerceIn(0, 15), false)
-            sendAction(HidAction.GamepadUpdate(hidState))
+            emitHidState()
         }
         haptics.play(control.haptic)
     }
 
-    /** ADV S1 — independent arrow button: press/release one hat direction. */
+    /** ADV S1 — independent arrow button: press/release one hat direction (multi-touch aware). */
     fun onArrow(control: GamepadControlSpec, pressed: Boolean) {
         arrowJobs.remove(control.id)?.cancel()
         val hat = if (control.diagonalOnly)
@@ -619,27 +761,40 @@ class GamepadBuilderViewModel constructor(
         else control.arrowDirection.hat
         if (pressed) {
             if (control.arrowRepeat) {
-                // Hold-to-repeat: pulse direction/neutral at arrowRepeatRate.
                 arrowJobs[control.id] = viewModelScope.launch {
                     val period = 1000L / control.arrowRepeatRate.coerceIn(2, 30)
                     while (true) {
-                        hidState = GamepadRuntimeCore.withHat(hidState, hat)
-                        sendAction(HidAction.GamepadUpdate(hidState))
+                        heldArrows[control.id] = hat
+                        hidState = GamepadRuntimeCore.withHat(
+                            hidState,
+                            GamepadRuntimeCore.combineHats(heldArrows.values)
+                        )
+                        emitHidState()
                         delay(period / 2)
-                        hidState = GamepadRuntimeCore.withHat(hidState, 8)
-                        sendAction(HidAction.GamepadUpdate(hidState))
+                        heldArrows.remove(control.id)
+                        hidState = GamepadRuntimeCore.withHat(
+                            hidState,
+                            GamepadRuntimeCore.combineHats(heldArrows.values)
+                        )
+                        emitHidState()
                         delay(period / 2)
                     }
                 }
             } else {
-                hidState = GamepadRuntimeCore.withHat(hidState, hat)
-                sendAction(HidAction.GamepadUpdate(hidState))
+                heldArrows[control.id] = hat
+                val nextHat = GamepadRuntimeCore.combineHats(heldArrows.values)
+                if (hidState.hat != nextHat) {
+                    hidState = GamepadRuntimeCore.withHat(hidState, nextHat)
+                    emitHidState()
+                }
             }
             haptics.play(control.haptic)
         } else {
-            if (hidState.hat != 8) {
-                hidState = GamepadRuntimeCore.withHat(hidState, 8)
-                sendAction(HidAction.GamepadUpdate(hidState))
+            heldArrows.remove(control.id)
+            val nextHat = GamepadRuntimeCore.combineHats(heldArrows.values)
+            if (hidState.hat != nextHat) {
+                hidState = GamepadRuntimeCore.withHat(hidState, nextHat)
+                emitHidState()
             }
         }
     }
@@ -662,7 +817,7 @@ class GamepadBuilderViewModel constructor(
         if (!pressed) {
             hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, false)
             hidState = GamepadRuntimeCore.withButton(hidState, control.comboSecondIndex, false)
-            sendAction(HidAction.GamepadUpdate(hidState))
+            emitHidState()
             return
         }
         haptics.play(control.haptic)
@@ -678,12 +833,12 @@ class GamepadBuilderViewModel constructor(
                 if (l1 != l1Sent) {
                     l1Sent = l1
                     hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, l1)
-                    sendAction(HidAction.GamepadUpdate(hidState))
+                    emitHidState()
                 }
                 if (l2 != l2Sent) {
                     l2Sent = l2
                     hidState = GamepadRuntimeCore.withButton(hidState, control.comboSecondIndex, l2)
-                    sendAction(HidAction.GamepadUpdate(hidState))
+                    emitHidState()
                 }
                 if (pull >= 1f) break
                 delay(16)
@@ -695,7 +850,7 @@ class GamepadBuilderViewModel constructor(
     fun onComboZone(control: GamepadControlSpec, zone: Int, pressed: Boolean) {
         val index = if (zone == 0) control.buttonIndex else control.comboSecondIndex
         hidState = GamepadRuntimeCore.withButton(hidState, index, pressed)
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
         if (pressed) haptics.play(control.haptic)
     }
 
@@ -703,7 +858,7 @@ class GamepadBuilderViewModel constructor(
     fun onStickClick(control: GamepadControlSpec, pressed: Boolean) {
         if (control.stickClickIndex < 0) return
         hidState = GamepadRuntimeCore.withButton(hidState, control.stickClickIndex, pressed)
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
         if (pressed) haptics.play(control.haptic)
     }
 
@@ -723,7 +878,7 @@ class GamepadBuilderViewModel constructor(
                 holdJobs[control.id] = viewModelScope.launch {
                     delay(control.holdToActivateMs.toLong())
                     hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, true)
-                    sendAction(HidAction.GamepadUpdate(hidState))
+                    emitHidState()
                     haptics.play(control.haptic)
                     recordInput(control.label.ifBlank { "B${control.buttonIndex + 1}" })
                 }
@@ -732,7 +887,7 @@ class GamepadBuilderViewModel constructor(
                 // button-up (harmless if it never went down — idempotent).
                 holdJobs.remove(control.id)?.cancel()
                 hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, false)
-                sendAction(HidAction.GamepadUpdate(hidState))
+                emitHidState()
             }
             return
         }
@@ -744,10 +899,10 @@ class GamepadBuilderViewModel constructor(
                 val period = (1000L / control.turboRate.coerceIn(2, 20))
                 while (true) {
                     hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, true)
-                    sendAction(HidAction.GamepadUpdate(hidState))
+                    emitHidState()
                     delay(period / 2)
                     hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, false)
-                    sendAction(HidAction.GamepadUpdate(hidState))
+                    emitHidState()
                     delay(period / 2)
                 }
             }
@@ -756,11 +911,11 @@ class GamepadBuilderViewModel constructor(
         if (control.turbo && !pressed) {
             turboJobs.remove(control.id)?.cancel()
             hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, false)
-            sendAction(HidAction.GamepadUpdate(hidState))
+            emitHidState()
             return
         }
         hidState = GamepadRuntimeCore.withButton(hidState, control.buttonIndex, pressed)
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
         // SECTION 8 — per-control haptic pattern on press.
         if (pressed) {
             haptics.play(control.haptic)
@@ -802,7 +957,7 @@ class GamepadBuilderViewModel constructor(
             val hat = esp.stickToHat(cx, cy)
             if (hat != hidState.hat) {
                 hidState = GamepadRuntimeCore.withHat(hidState, hat)
-                sendAction(HidAction.GamepadUpdate(hidState))
+                emitHidState()
             }
             return
         }
@@ -810,7 +965,7 @@ class GamepadBuilderViewModel constructor(
             hidState, control.stickSide,
             cx.coerceIn(-1f, 1f), cy.coerceIn(-1f, 1f), control.deadZone
         )
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
     }
 
     fun onDpadTouch(control: GamepadControlSpec, dx: Float, dy: Float) {
@@ -825,14 +980,15 @@ class GamepadBuilderViewModel constructor(
         }
         if (hat != hidState.hat) {
             hidState = GamepadRuntimeCore.withHat(hidState, hat)
-            sendAction(HidAction.GamepadUpdate(hidState))
+            emitHidState()
         }
     }
 
     fun onDpadRelease(@Suppress("UNUSED_PARAMETER") control: GamepadControlSpec) {
-        if (hidState.hat != 8) {
-            hidState = GamepadRuntimeCore.withHat(hidState, 8)
-            sendAction(HidAction.GamepadUpdate(hidState))
+        val fallbackHat = GamepadRuntimeCore.combineHats(heldArrows.values)
+        if (hidState.hat != fallbackHat) {
+            hidState = GamepadRuntimeCore.withHat(hidState, fallbackHat)
+            emitHidState()
         }
     }
 
@@ -1323,7 +1479,7 @@ class GamepadBuilderViewModel constructor(
         val report = com.aeropad.console.hid.HidReportBuilder.gamepad(hidState)
         val hex = report.joinToString(" ") { String.format("%02X", it) }
         val t0 = System.nanoTime()
-        sendAction(HidAction.GamepadUpdate(hidState))
+        emitHidState()
         val dispatchUs = (System.nanoTime() - t0) / 1000
         _testEvents.value = (listOf(
             TestEvent(label, "$describe  [${hex}]", dispatchUs)
@@ -1343,6 +1499,53 @@ class GamepadBuilderViewModel constructor(
             w = w.coerceAtLeast(WidgetFrame.MIN_SIZE),
             h = h.coerceAtLeast(WidgetFrame.MIN_SIZE)
         ).sanitized())
+    }
+
+    /** Save current draft (if needed) and jump straight into full-screen Play. */
+    fun saveAndPlayDraft() {
+        val (rowId, spec) = _draft.value ?: return
+        if (_saving.value) return
+        // Unchanged built-in template -> launch directly without creating a duplicate copy.
+        if (draftIsBuiltIn && spec == baseline && rowId != null) {
+            neutralizeHid()
+            cancelRuntimeJobs()
+            baseline = null
+            resetEditorAuxState()
+            _draft.value = null
+            _selectedId.value = null
+            _previewMode.value = false
+            play(rowId)
+            return
+        }
+        _saving.value = true
+        viewModelScope.launch {
+            runCatching {
+                if (draftIsBuiltIn) {
+                    repository.save(null, spec.copy(name = spec.name.take(GamepadLayoutSpec.NAME_MAX - 9) + " (custom)"))
+                } else {
+                    if (rowId != null) {
+                        repository.byId(rowId)?.let { existing ->
+                            if (existing.spec != spec) versionStore.push(rowId, existing.spec)
+                        }
+                    }
+                    repository.save(rowId, spec)
+                }
+            }.onSuccess { savedId ->
+                baseline = null
+                draftIsBuiltIn = false
+                resetEditorAuxState()
+                _draft.value = null
+                _selectedId.value = null
+                _previewMode.value = false
+                neutralizeHid()
+                cancelRuntimeJobs()
+                play(savedId)
+            }.onFailure {
+                Timber.e(it, "gamepad saveAndPlay failed")
+                _message.value = "Could not save before playing."
+            }
+            _saving.value = false
+        }
     }
 
     fun closeDraft() {
@@ -1546,6 +1749,7 @@ class GamepadBuilderViewModel constructor(
         steerJob?.cancel()
         proximityJob?.cancel()
         strafeJob?.cancel()
+        clearBridgedOutputs()
         if (hidState != GamepadSnapshot()) {
             hidState = GamepadSnapshot()
             sendAction(HidAction.GamepadUpdate(GamepadSnapshot()))

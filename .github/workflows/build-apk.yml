@@ -281,16 +281,16 @@ jobs:
           import os
           tag = os.environ["TAG"]
           ver = os.environ["VERSION"]
-          ver_code = os.environ.get("VERSION_CODE", "2")
+          ver_code = os.environ.get("VERSION_CODE", "3")
           apk_sha = os.environ["APK_SHA256"]
           cert_sha = os.environ["CERT_SHA256"]
           print(f"""## AeroPad {tag}
 
           Wireless Bluetooth HID controller console for Android 10–17 (`minSdk 29`, `targetSdk 36`) — zero companion software, zero accounts, zero internet permissions.
 
-          ### What's New in v1.0.1
-          - **macOS Bluetooth HID Trackpad Compatibility:** Added default **Desktop (Mac / PC)** HID descriptor (Keyboard, Mouse, Consumer, System) omitting Gamepad and Touch Digitizer collections that blocked pointer dispatch on Apple Silicon macOS, plus full Bluetooth HID Boot Protocol (`3-byte` boot mouse) handling and `11.25 ms` outbound QoS hints.
-          - **Full-Screen 4×5 Ergonomic Numpad:** Edge-to-edge blind-touch numeric keypad with a 2-row `Enter` key, hold-to-repeat `Backspace`, and top-bar `Calculator` toggle.
+          ### What's New in v1.0.2
+          - **Windows Power Menu (`Windows 10 / 11`):** Dedicated companion-free Bluetooth HID power console supporting **Shut down**, **Restart**, **Hibernate**, **Sleep**, **Lock PC**, **Sign out**, **BIOS / UEFI Recovery**, **Shutdown Countdown Timers** (`1m`–`1h`), and **Cancel Timer** (`shutdown /a`) via `Win + R` or `Win + X` modes with optional safety confirmation.
+          - **Gamepad & Gamepad Builder Overhaul:** Restored **Standard (PC + Gamepad)** HID profile by default (while keeping 1-tap **Mac / Desktop** mode), fixed USB HID 1.11 Hat Switch `Null State` (`0x42`) for Windows/Android D-pads, fixed `L2` / `R2` digital + analog triggers, upgraded virtual sticks & buttons to zero-slop multi-touch tracking, and added full 6KRO **Keyboard (`WASD`)** & **Hybrid (`WASD + 60 Hz Mouse Look`)** modes to both Gamepad and Gamepad Builder.
 
           ### Highlights
           - **Desktop & Productivity:** Precision Bluetooth HID trackpad, full QWERTY + Fn 6KRO keyboard, gyroscope air mouse, multi-touch digitizer surface, numpad + calculator, and slide presenter.

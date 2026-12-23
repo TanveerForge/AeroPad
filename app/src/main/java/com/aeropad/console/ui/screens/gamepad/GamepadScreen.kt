@@ -475,8 +475,10 @@ private fun VirtualStick(
 ) {
     val knobSize = baseSize * 0.52f
     val density = LocalDensity.current
-    val radiusPx = with(density) { (baseSize - knobSize).toPx() / 2f }
+    val radiusPx = with(density) { (baseSize - knobSize).toPx() / 2f }.coerceAtLeast(1f)
     var knob by remember { mutableStateOf(Offset.Zero) }
+    val latestOnMove = androidx.compose.runtime.rememberUpdatedState(onMove)
+    val latestOnRelease = androidx.compose.runtime.rememberUpdatedState(onRelease)
 
     val well = Color(0xFF484451)
     Box(
@@ -495,20 +497,35 @@ private fun VirtualStick(
             )
             .border(1.dp, Color.Black.copy(alpha = 0.12f), CircleShape)
             .pointerInput(radiusPx) {
-                detectDragGestures(
-                    onDragEnd = { knob = Offset.Zero; onRelease() },
-                    onDragCancel = { knob = Offset.Zero; onRelease() }
-                ) { change, dragAmount ->
-                    change.consume()
-                    val next = knob + dragAmount
-                    val clamped = if (next.getDistance() > radiusPx) {
-                        next * (radiusPx / next.getDistance())
-                    } else next
-                    knob = clamped
-                    onMove(
-                        (clamped.x / radiusPx).coerceIn(-1f, 1f),
-                        (clamped.y / radiusPx).coerceIn(-1f, 1f)
-                    )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    fun updateAt(pos: Offset) {
+                        val delta = pos - center
+                        val dist = delta.getDistance()
+                        val clamped = if (dist > radiusPx) delta * (radiusPx / dist) else delta
+                        knob = clamped
+                        latestOnMove.value(
+                            (clamped.x / radiusPx).coerceIn(-1f, 1f),
+                            (clamped.y / radiusPx).coerceIn(-1f, 1f)
+                        )
+                    }
+                    // Respond immediately on touch-down (zero drag touch-slop delay).
+                    updateAt(down.position)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.id == down.id }
+                            if (active != null && active.pressed) {
+                                active.consume()
+                                updateAt(active.position)
+                            }
+                        } while (event.changes.any { it.id == down.id && it.pressed })
+                    } finally {
+                        knob = Offset.Zero
+                        latestOnRelease.value()
+                    }
                 }
             },
         contentAlignment = Alignment.Center
@@ -599,20 +616,20 @@ private fun FaceButton(
                 CircleShape
             )
             .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val down = awaitPointerEvent()
-                        if (down.changes.any { it.pressed }) {
-                            pressed = true
-                            onPress(true)
-                            // Wait for release
-                            do {
-                                val event = awaitPointerEvent()
-                            } while (event.changes.any { it.pressed })
-                            pressed = false
-                            onPress(false)
-                        }
+            .pointerInput(label) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    pressed = true
+                    onPress(true)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { if (it.id == down.id && it.pressed) it.consume() }
+                        } while (event.changes.any { it.id == down.id && it.pressed })
+                    } finally {
+                        pressed = false
+                        onPress(false)
                     }
                 }
             },
@@ -693,19 +710,20 @@ private fun DpadKey(
                 CircleShape
             )
             .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val down = awaitPointerEvent()
-                        if (down.changes.any { it.pressed }) {
-                            pressed = true
-                            onPressChange(true)
-                            do {
-                                val event = awaitPointerEvent()
-                            } while (event.changes.any { it.pressed })
-                            pressed = false
-                            onPressChange(false)
-                        }
+            .pointerInput(label) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    pressed = true
+                    onPressChange(true)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { if (it.id == down.id && it.pressed) it.consume() }
+                        } while (event.changes.any { it.id == down.id && it.pressed })
+                    } finally {
+                        pressed = false
+                        onPressChange(false)
                     }
                 }
             },
@@ -915,9 +933,9 @@ private fun ProDialog(
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
                 Text(
-                    "Gyro aim moves the right stick from phone rotation; tilt steer " +
-                        "drives the left stick by tilting. Some Windows games need a " +
-                        "companion for full controller compatibility.",
+                    "HID gamepad works natively with Steam Input, DirectInput, and Android games. " +
+                        "Switch to Keyboard or Hybrid (WASD + 60 Hz Mouse Look + L2/R2 Aim/Fire) " +
+                        "for Windows PC games that expect keyboard & mouse.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -939,9 +957,10 @@ private data class PadMetrics(
 
 @Composable private fun Shoulder(label:String, onPress:(Boolean)->Unit) {
     var pressed by remember { mutableStateOf(false) }
+    val latestOnPress = androidx.compose.runtime.rememberUpdatedState(onPress)
     Box(Modifier.size(85.dp,32.dp).clip(RoundedCornerShape(9.dp)).background(if(pressed) com.aeropad.console.ui.theme.Signal else Color(0xFF4C4659))
         .semantics { contentDescription="$label shoulder button";role=Role.Button;onClick {onPress(true);onPress(false);true} }
-        .pointerInput(Unit){awaitEachGesture {val down=awaitFirstDown();down.consume();pressed=true;onPress(true);try {do{val e=awaitPointerEvent()}while(e.changes.any{it.pressed})}finally{pressed=false;onPress(false)} }},contentAlignment=Alignment.Center) {
+        .pointerInput(label){awaitEachGesture {val down=awaitFirstDown(requireUnconsumed=false);down.consume();pressed=true;latestOnPress.value(true);try {do{val e=awaitPointerEvent();e.changes.forEach{if(it.id==down.id&&it.pressed)it.consume()}}while(e.changes.any{it.id==down.id&&it.pressed})}finally{pressed=false;latestOnPress.value(false)} }},contentAlignment=Alignment.Center) {
         com.aeropad.console.ui.studio.CodeLabel(label,color=if(pressed)com.aeropad.console.ui.theme.Ink else Color.White)
     }
 }

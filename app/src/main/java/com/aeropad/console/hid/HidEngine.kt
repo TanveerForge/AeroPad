@@ -22,6 +22,7 @@ import com.aeropad.console.domain.BoardInput
 import com.aeropad.console.domain.ConnectionHealthTracker
 import com.aeropad.console.domain.DiagnosticBurst
 import com.aeropad.console.domain.FlapGuard
+import com.aeropad.console.domain.GamepadKeyboardBridge
 import com.aeropad.console.domain.HidRuntime
 import com.aeropad.console.domain.HostAttempt
 import com.aeropad.console.domain.ReconnectDecision
@@ -155,8 +156,8 @@ class HidEngine constructor(
     private var pendingRegistration = false
     private var proxyRound = 0L
     private var registrationRound = 0L
-    private var desiredMode: HidDescriptorMode = HidDescriptorMode.DESKTOP
-    private var activeMode: HidDescriptorMode = HidDescriptorMode.DESKTOP
+    private var desiredMode: HidDescriptorMode = HidDescriptorMode.GAMEPAD
+    private var activeMode: HidDescriptorMode = HidDescriptorMode.GAMEPAD
     private var switchingDescriptor = false
     private var restJob: Job? = null
     private var pendingConnect: BluetoothDevice? = null
@@ -610,6 +611,8 @@ class HidEngine constructor(
             HidAction.KeyRelease,
             is HidAction.KeyboardFrame,
             is HidAction.TypeText -> keyboardLane
+            is HidAction.GamepadUpdate ->
+                if (activeMode == HidDescriptorMode.DESKTOP || isBootProtocolActive()) keyboardLane else null
             is HidAction.MouseScroll -> if (!extended && action.horizontal != 0) keyboardLane else null
             is HidAction.MediaTap -> consumerLane
             is HidAction.MouseClick,
@@ -841,6 +844,14 @@ class HidEngine constructor(
 
                 is HidAction.GamepadUpdate -> {
                     if (activeMode == HidDescriptorMode.DESKTOP || isBootProtocolActive()) {
+                        val bridged = GamepadKeyboardBridge.toKeyboardFrame(action.snapshot)
+                        val normalized = bridged.copy(
+                            keys = bridged.keys.filter { it != 0.toByte() }.distinct().take(6)
+                        )
+                        if (heldBoard != normalized) {
+                            heldBoard = normalized
+                            sendSessionReport(HidDescriptors.REPORT_ID_KEYBOARD, keyReport())
+                        }
                         return
                     }
                     sendSessionReport(

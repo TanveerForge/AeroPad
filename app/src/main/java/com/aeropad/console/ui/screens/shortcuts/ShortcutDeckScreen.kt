@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -46,6 +47,7 @@ import com.aeropad.console.viewmodel.RemoteControlViewModel
 @Composable
 fun ShortcutDeckScreen(
     onBack: () -> Unit,
+    onOpenWindowsPower: () -> Unit = {},
     viewModel: RemoteControlViewModel = studioViewModel()
 ) {
     val isConnected by viewModel.isConnected.collectAsStateWithLifecycle()
@@ -73,13 +75,23 @@ fun ShortcutDeckScreen(
         ) {
             NotConnectedBanner(!isConnected)
 
-ScrollableChipRow(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            ScrollableChipRow(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 ShortcutCatalog.DECKS.forEach { d ->
                     AssistChip(
                         onClick = { deck = d },
                         label = { Text("${d.icon} ${d.name}") },
                         enabled = true
                     )
+                }
+            }
+            if (deck.id == "windows") {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onOpenWindowsPower,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text("Windows Power Menu (Shutdown / Hibernate / Restart)")
                 }
             }
 

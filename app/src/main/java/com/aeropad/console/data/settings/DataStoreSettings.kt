@@ -84,7 +84,7 @@ class DataStoreSettings constructor(
         val UI_STYLE = stringPreferencesKey("ui_style")
         val HIDDEN_TILES = stringPreferencesKey("hidden_tiles")
         val EXTENDED_REPORTS = booleanPreferencesKey("extended_reports")
-        val HID_DESCRIPTOR_MODE = stringPreferencesKey("hid_descriptor_mode")
+        val HID_DESCRIPTOR_MODE = stringPreferencesKey("hid_profile_mode_v2")
         val POWER_PROFILE = stringPreferencesKey("power_profile") // A12
         val ACCENT_COLOR = stringPreferencesKey("accent_color")     // Round 9
     }
@@ -111,12 +111,12 @@ class DataStoreSettings constructor(
     private fun appFrom(p: androidx.datastore.preferences.core.Preferences): AppSettings {
         val extended = p[Keys.EXTENDED_REPORTS] ?: false
         val savedMode = p[Keys.HID_DESCRIPTOR_MODE].toEnum(
-            if (extended) HidDescriptorMode.EXTENDED else HidDescriptorMode.DESKTOP
+            if (extended) HidDescriptorMode.EXTENDED else HidDescriptorMode.GAMEPAD
         )
         val effectiveMode = if (extended) {
             HidDescriptorMode.EXTENDED
         } else if (savedMode == HidDescriptorMode.EXTENDED) {
-            HidDescriptorMode.DESKTOP
+            HidDescriptorMode.GAMEPAD
         } else {
             savedMode
         }

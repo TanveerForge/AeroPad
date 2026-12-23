@@ -120,4 +120,49 @@ class HidDescriptorsTest {
             ReportPool.bootMouseFrom(reportMouse)
         )
     }
+
+    @Test
+    fun `default descriptor profile enables gamepad out of the box`() {
+        val defaults = com.aeropad.console.model.AppSettings()
+        assertEquals(HidDescriptorMode.GAMEPAD, defaults.effectiveDescriptorMode())
+        assertTrue(
+            declaredReportIds(HidDescriptors.forMode(defaults.effectiveDescriptorMode()))
+                .contains(HidDescriptors.REPORT_ID_GAMEPAD)
+        )
+    }
+
+    @Test
+    fun `gamepad hat switch declares logical max 7 and null state 0x42 in both profiles`() {
+        fun assertCompliantHatSwitch(descriptor: ByteArray) {
+            var foundHat = false
+            var logicalMax = -1
+            var sawNullInput = false
+            var index = 0
+            while (index < descriptor.size) {
+                val prefix = descriptor[index].toInt() and 0xFF
+                val sizeCode = prefix and 3
+                val payloadBytes = if (sizeCode == 3) 4 else sizeCode
+                if (prefix == 0x09 && index + 1 < descriptor.size &&
+                    (descriptor[index + 1].toInt() and 0xFF) == 0x39
+                ) {
+                    foundHat = true
+                } else if (foundHat && !sawNullInput) {
+                    if (prefix == 0x25 && index + 1 < descriptor.size) {
+                        logicalMax = descriptor[index + 1].toInt() and 0xFF
+                    } else if (prefix == 0x81 && index + 1 < descriptor.size) {
+                        val flags = descriptor[index + 1].toInt() and 0xFF
+                        assertEquals("Hat switch must set Null State bit (0x40)", 0x42, flags)
+                        sawNullInput = true
+                    }
+                }
+                index += 1 + payloadBytes
+            }
+            assertTrue("Hat switch usage (0x39) missing", foundHat)
+            assertTrue("Hat switch Input item missing", sawNullInput)
+            assertEquals("Hat switch Logical Maximum must be 7", 7, logicalMax)
+        }
+
+        assertCompliantHatSwitch(HidDescriptors.LEGACY)
+        assertCompliantHatSwitch(HidDescriptors.COMBINED)
+    }
 }

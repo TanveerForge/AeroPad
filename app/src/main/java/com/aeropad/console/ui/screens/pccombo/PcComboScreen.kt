@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +61,7 @@ import com.aeropad.console.viewmodel.ScrollBarSide
 @Composable
 fun PcComboScreen(
     onBack: () -> Unit,
+    onOpenPower: () -> Unit = {},
     viewModel: PcComboViewModel = studioViewModel()
 ) {
     val board by viewModel.board.collectAsStateWithLifecycle()
@@ -110,6 +112,9 @@ fun PcComboScreen(
                         onClick = { viewModel.setScrollSide(ScrollBarSide.HIDDEN) },
                         label = { Text("Off") }
                     )
+                    IconButton(onClick = onOpenPower) {
+                        Icon(Icons.Outlined.PowerSettingsNew, contentDescription = "Windows Power Menu")
+                    }
                     IconButton(onClick = { viewModel.saveAsProfile() }) {
                         Icon(Icons.Rounded.Save, contentDescription = "Save as layout profile")
                     }

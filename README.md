@@ -104,7 +104,7 @@
 ## Installation
 
 ### Download APK
-Download **`AeroPad-v1.0.1.apk`** from [**Releases**](../../releases) and install it on any Android 10+ (`API 29+`) device.
+Download **`AeroPad-v1.0.2.apk`** from [**Releases**](../../releases) and install it on any Android 10+ (`API 29+`) device.
 
 ### Build from Source
 **Requirements:** JDK 17 and Android SDK 36.

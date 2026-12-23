@@ -67,6 +67,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aeropad.console.di.studioViewModel
 import com.aeropad.console.model.HidConnectionState
+import com.aeropad.console.model.HidDescriptorMode
 import com.aeropad.console.service.HidService
 import com.aeropad.console.ui.navigation.Routes
 import com.aeropad.console.ui.screens.Panel
@@ -86,12 +87,19 @@ import com.aeropad.console.ui.theme.Lilac
 import com.aeropad.console.ui.theme.MintTile
 import com.aeropad.console.ui.theme.Signal
 import com.aeropad.console.viewmodel.ConnectionViewModel
+import com.aeropad.console.viewmodel.SettingsViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun ConnectionScreen(onBack:()->Unit,onOpenDevices:()->Unit,viewModel:ConnectionViewModel=studioViewModel()) {
+fun ConnectionScreen(
+    onBack:()->Unit,
+    onOpenDevices:()->Unit,
+    viewModel:ConnectionViewModel=studioViewModel(),
+    settingsVm:SettingsViewModel=studioViewModel()
+) {
     val state by viewModel.connectionState.collectAsStateWithLifecycle();val granted by viewModel.permissionsGranted.collectAsStateWithLifecycle();val bonded by viewModel.bondedDevices.collectAsStateWithLifecycle()
+    val appSettings by settingsVm.app.collectAsStateWithLifecycle()
     val ctx=androidx.compose.ui.platform.LocalContext.current;val owner=LocalLifecycleOwner.current;val go=LocalStudioNavigate.current
     var platform by rememberSaveable {mutableStateOf("Windows")};var notice by rememberSaveable {mutableStateOf("")};var denied by rememberSaveable {mutableStateOf(false)}
     var until by rememberSaveable {mutableLongStateOf(0L)};var seconds by remember {mutableIntStateOf(0)}
@@ -225,6 +233,24 @@ fun ConnectionScreen(onBack:()->Unit,onOpenDevices:()->Unit,viewModel:Connection
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+                val activeHidMode = appSettings.effectiveDescriptorMode()
+                if (platform == "macOS" && activeHidMode != HidDescriptorMode.DESKTOP) {
+                    Spacer(Modifier.height(6.dp))
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { settingsVm.setHidDescriptorMode(HidDescriptorMode.DESKTOP) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Switch to Mac / Desktop HID before pairing")
+                    }
+                } else if (platform != "macOS" && activeHidMode == HidDescriptorMode.DESKTOP) {
+                    Spacer(Modifier.height(6.dp))
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { settingsVm.setHidDescriptorMode(HidDescriptorMode.GAMEPAD) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Enable Standard (PC + Gamepad) HID")
                     }
                 }
             };Spacer(Modifier.height(16.dp));Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Outlined.Shield,null,Modifier.size(16.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.width(7.dp));Text("Local Bluetooth only. No companion app required.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Spacer(Modifier.height(8.dp))
